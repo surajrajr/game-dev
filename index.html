@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Collector — Game Prototype</title>
+  <style>
+    :root{
+      --bg:#0e1117;
+      --panel:#0f1720;
+      --accent:#06b6d4;
+      --muted:#94a3b8;
+      --danger:#ef4444;
+      color-scheme: dark;
+    }
+    html,body{height:100%;margin:0;font-family:Inter,Segoe UI,Roboto,system-ui,Arial,sans-serif;background:linear-gradient(180deg,var(--bg),#071023);color:#e6eef6}
+    .wrap{display:flex;flex-direction:column;align-items:center;gap:12px;padding:18px}
+    header{width:100%;max-width:980px;display:flex;justify-content:space-between;align-items:center}
+    h1{font-size:18px;margin:0}
+    .panel{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(0,0,0,0.06));border-radius:10px;padding:8px 12px;color:var(--muted);display:flex;gap:10px;align-items:center}
+    canvas{background:linear-gradient(180deg,#051020,#061428);border-radius:8px;box-shadow:0 8px 30px rgba(2,6,23,0.7);display:block}
+    .hud{display:flex;gap:10px;align-items:center}
+    .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--accent);padding:8px 10px;border-radius:8px;cursor:pointer}
+    .btn:active{transform:translateY(1px)}
+    .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+    .screen{pointer-events:auto;background:rgba(2,6,23,0.6);backdrop-filter:blur(4px);padding:28px;border-radius:12px;text-align:center}
+    .muted{color:var(--muted);font-size:13px}
+    .bottom-controls{display:flex;gap:8px;align-items:center}
+    /* touch controls */
+    .touch-controls{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:10px;pointer-events:auto}
+    .touch-button{width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,0.04);color:var(--muted);font-weight:600}
+    @media (max-width:640px){canvas{width:100%;height:auto;max-width:640px} .panel{flex-wrap:wrap;justify-content:center}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Collector — Prototype</h1>
+      <div class="panel hud">
+        <div id="score" aria-live="polite">Score: 0</div>
+        <div id="lives">Lives: 3</div>
+        <button id="startBtn" class="btn">Start</button>
+        <button id="pauseBtn" class="btn">Pause</button>
+        <button id="resetBtn" class="btn">Reset</button>
+      </div>
+    </header>
+
+    <main style="position:relative;width:100%;max-width:980px;">
+      <canvas id="gameCanvas" width="800" height="560"></canvas>
+
+      <div id="overlay" class="overlay" aria-hidden="true">
+        <div id="screen" class="screen">
+          <h2 id="screenTitle">Welcome</h2>
+          <p class="muted" id="screenText">Collect the falling gems with the player. Use ← → or A/D to move. Tap the buttons on mobile.</p>
+          <div style="margin-top:12px;display:flex;gap:8px;justify-content:center">
+            <button id="overlayStart" class="btn">Play</button>
+            <button id="overlayHow" class="btn">How</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- touch controls for mobile devices -->
+      <div class="touch-controls" style="display:none" id="touchControls">
+        <div id="btnLeft" class="touch-button">◀</div>
+        <div id="btnRight" class="touch-button">▶</div>
+      </div>
+    </main>
+
+    <footer style="max-width:980px;color:var(--muted);font-size:13px;margin-top:6px">Built for development — open <code>index.html</code> in your browser. Canvas-based starter game with a single-file scaffold.</footer>
+  </div>
+
+  <script>
+    // Simple collector game: move a player left/right and catch falling items.
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const overlay = document.getElementById('overlay');
+    const screenTitle = document.getElementById('screenTitle');
+    const screenText = document.getElementById('screenText');
+    const overlayStart = document.getElementById('overlayStart');
+    const overlayHow = document.getElementById('overlayHow');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const touchControls = document.getElementById('touchControls');
+    const btnLeft = document.getElementById('btnLeft');
+    const btnRight = document.getElementById('btnRight');
+
+    // hi-dpi support
+    function resizeCanvas(){
+      const ratio = window.devicePixelRatio || 1;
+      const w = Math.min(window.innerWidth - 40, 980);
+      const h = Math.round(w * 0.7);
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      canvas.width = Math.round(w * ratio);
+      canvas.height = Math.round(h * ratio);
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Game state and objects
+    let lastTime = 0;
+    let running = false;
+    let paused = false;
+    const state = {
+      score: 0,
+      lives: 3,
+      level: 1,
+      speedMultiplier: 1,
+    };
+
+    // Player
+    const player = {
+      w: 100,
+      h: 18,
+      x: 350,
+      y: 520,
+      speed: 420, // px/s
+      vx:0,
+      color: '#06b6d4'
+    };
+
+    function resetPlayer(){
+      player.x = (canvas.width / (window.devicePixelRatio||1) - player.w)/2;
+      player.vx = 0;
+    }
+    resetPlayer();
+
+    // Falling items
+    const items = [];
+    function spawnItem(){
+      const width = 18 + Math.random()*18;
+      items.push({
+        x: Math.random() * (canvas.width/(window.devicePixelRatio||1) - width),
+        y: -30,
+        w: width,
+        h: width,
+        vy: 80 + Math.random()*160 + state.level*20,
+        color: `hsl(${Math.floor(Math.random()*360)},70%,60%)`
+      });
+    }
+
+    let spawnTimer = 0;
+    let spawnInterval = 800; // ms
+
+    function update(dt){
+      if(paused || !running) return;
+      // spawn logic
+      spawnTimer += dt*1000;
+      if(spawnTimer > spawnInterval){
+        spawnTimer = 0;
+        spawnItem();
+        // gradually speed up spawns as score increases
+        spawnInterval = Math.max(300, 800 - Math.floor(state.score/5)*20);
+      }
+
+      // player movement physics
+      player.x += player.vx * dt;
+      // clamp
+      player.x = Math.max(6, Math.min(player.x, (canvas.width/(window.devicePixelRatio||1)) - player.w - 6));
+
+      // update items
+      for(let i = items.length-1; i >= 0; i--){
+        const it = items[i];
+        it.y += it.vy * dt * state.speedMultiplier;
+        // collision with player
+        if(rectIntersect(it.x,it.y,it.w,it.h, player.x,player.y,player.w,player.h)){
+          // caught!
+          state.score += 1;
+          // small speedup every few points
+          if(state.score % 10 === 0) state.level += 1;
+          items.splice(i,1);
+          continue;
+        }
+        // missed
+        if(it.y > (canvas.height/(window.devicePixelRatio||1)) + 40){
+          items.splice(i,1);
+          state.lives -= 1;
+          if(state.lives <= 0){
+            gameOver();
+          }
+        }
+      }
+
+      // update HUD
+      scoreEl.textContent = `Score: ${state.score}`;
+      livesEl.textContent = `Lives: ${state.lives}`;
+    }
+
+    function rectIntersect(x1,y1,w1,h1,x2,y2,w2,h2){
+      return !(x2 > x1 + w1 || x2 + w2 < x1 || y2 > y1 + h1 || y2 + h2 < y1);
+    }
+
+    function draw(){
+      // clear
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      const cw = canvas.width/(window.devicePixelRatio||1);
+      const ch = canvas.height/(window.devicePixelRatio||1);
+
+      // background subtle grid
+      ctx.fillStyle = '#031022';
+      ctx.fillRect(0,0,cw,ch);
+
+      // items
+      for(const it of items){
+        // simple gem-like shape (rotated square)
+        ctx.save();
+        ctx.translate(it.x + it.w/2, it.y + it.h/2);
+        ctx.rotate(Math.PI/6);
+        ctx.fillStyle = it.color;
+        ctx.fillRect(-it.w/2, -it.h/2, it.w, it.h);
+        ctx.restore();
+        // glow
+        ctx.beginPath();
+        ctx.fillStyle = hexToRgba(it.color,0.08);
+        ctx.ellipse(it.x + it.w/2, it.y + it.h/2, it.w, it.h, 0,0,Math.PI*2);
+        ctx.fill();
+      }
+
+      // player
+      roundRect(ctx, player.x, player.y, player.w, player.h, 6);
+      ctx.fillStyle = player.color;
+      ctx.fill();
+      // player highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(player.x+6, player.y+2, player.w-12, 4);
+
+      // bottom line
+      ctx.fillStyle = 'rgba(255,255,255,0.02)';
+      ctx.fillRect(0, player.y + player.h + 6, cw, 2);
+    }
+
+    function loop(ts){
+      if(!lastTime) lastTime = ts;
+      const dt = Math.min(1/15, (ts - lastTime) / 1000);
+      lastTime = ts;
+      if(running && !paused){
+        update(dt);
+        draw();
+      }
+      requestAnimationFrame(loop);
+    }
+
+    // controls
+    const keys = {};
+    window.addEventListener('keydown', (e)=>{
+      keys[e.key.toLowerCase()] = true;
+      updateInputFromKeys();
+    });
+    window.addEventListener('keyup', (e)=>{
+      keys[e.key.toLowerCase()] = false;
+      updateInputFromKeys();
+    });
+
+    function updateInputFromKeys(){
+      const left = keys['arrowleft'] || keys['a'] || false;
+      const right = keys['arrowright'] || keys['d'] || false;
+      if(left && !right) player.vx = -player.speed;
+      else if(right && !left) player.vx = player.speed;
+      else player.vx = 0;
+    }
+
+    // touch controls
+    let touchLeft = false, touchRight = false;
+    btnLeft.addEventListener('pointerdown', ()=>{touchLeft = true; player.vx = -player.speed});
+    btnLeft.addEventListener('pointerup', ()=>{touchLeft = false; if(!touchRight) player.vx = 0});
+    btnLeft.addEventListener('pointercancel', ()=>{touchLeft = false; if(!touchRight) player.vx = 0});
+    btnRight.addEventListener('pointerdown', ()=>{touchRight = true; player.vx = player.speed});
+    btnRight.addEventListener('pointerup', ()=>{touchRight = false; if(!touchLeft) player.vx = 0});
+    btnRight.addEventListener('pointercancel', ()=>{touchRight = false; if(!touchLeft) player.vx = 0});
+
+    // helpers
+    function roundRect(ctx,x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+    }
+    function hexToRgba(hsla, a){
+      // accepts hsl string from above or hex; we only produce hsl so parse that
+      if(typeof hsla === 'string' && hsla.startsWith('hsl')){
+        // extract numbers
+        const m = hsla.match(/hsl\((\d+),\s*(\d+)%,\s*(\d+)%\)/);
+        if(m){
+          return `rgba(255,255,255,${a})`;
+        }
+      }
+      return `rgba(255,255,255,${a})`;
+    }
+
+    // Game flow controls
+    function startGame(){
+      running = true; paused = false; lastTime = 0;
+      overlay.style.pointerEvents = 'none'; overlay.style.display = 'none';
+      state.score = 0; state.lives = 3; state.level = 1; state.speedMultiplier = 1;
+      items.length = 0; spawnInterval = 800; spawnTimer = 0;
+      resetPlayer();
+      screenTitle.textContent = '';
+    }
+    function pauseGame(){
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      if(paused){
+        overlay.style.pointerEvents = 'auto'; overlay.style.display = 'flex'; screenTitle.textContent = 'Paused'; screenText.textContent='Game is paused.';
+      } else {
+        overlay.style.pointerEvents = 'none'; overlay.style.display = 'none';
+      }
+    }
+    function resetGame(){
+      running = false; paused = false; state.score = 0; state.lives = 3; items.length = 0; spawnTimer = 0; screenTitle.textContent = 'Welcome'; screenText.textContent='Collect the falling gems with the player. Use ← → or A/D to move.'; overlay.style.display = 'flex'; overlay.style.pointerEvents = 'auto';
+    }
+    function gameOver(){
+      running = false; paused = false;
+      overlay.style.pointerEvents = 'auto'; overlay.style.display = 'flex';
+      screenTitle.textContent = 'Game Over';
+      screenText.textContent = `Final score: ${state.score}`;
+    }
+
+    overlayStart.addEventListener('click', ()=>{ startGame(); });
+    startBtn.addEventListener('click', ()=>{ if(!running) startGame(); else { running=true; paused=false; overlay.style.pointerEvents='none'; overlay.style.display='none'; }});
+    pauseBtn.addEventListener('click', pauseGame);
+    resetBtn.addEventListener('click', resetGame);
+    overlayHow.addEventListener('click', ()=>{ screenTitle.textContent = 'How to play'; screenText.textContent = 'Move left and right to catch gems. Each miss costs a life. Score increases with each gem caught. Level and speed increase as you score more.' });
+
+    // start rendering loop
+    requestAnimationFrame(loop);
+
+    // show touch UI on small screens
+    function updateTouchVisibility(){
+      if(window.innerWidth < 640){ touchControls.style.display = 'flex'; } else { touchControls.style.display = 'none'; }}
+    window.addEventListener('resize', updateTouchVisibility); updateTouchVisibility();
+
+n    // small accessibility: allow clicking canvas to start if overlay hidden
+    canvas.addEventListener('click', ()=>{ if(!running) startGame(); });
+  </script>
+</body>
+</html>
